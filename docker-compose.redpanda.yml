@@ -1,0 +1,100 @@
+# 3-node Redpanda cluster (C++, Seastar thread-per-core) als alternatieve storage engine.
+# Kafka-API-compatibel: dezelfde producer/consumer/audit-tools werken ongewijzigd.
+#
+# Zelfde CPU-verdeling als het Kafka-cluster (4 cores per broker) zodat de vergelijking eerlijk is.
+#
+# BELANGRIJK - twee aanpassingen t.o.v. het standaard-image (gevonden bij de healthcheck):
+#  1. Het image staat standaard in developer_mode. rpk start Redpanda dan met
+#     --unsafe-bypass-fsync=true --overprovisioned: GEEN fsync, dus niet representatief voor
+#     durability. Daarom wordt vóór het starten "rpk redpanda mode production" uitgevoerd.
+#  2. Seastar vraagt per core veel async-I/O-slots aan; 3 nodes x 4 cores passen niet binnen
+#     fs.aio-max-nr (65536) van de Docker Desktop-VM. In plaats van die kernel-instelling te
+#     wijzigen wordt --max-networking-io-control-blocks verlaagd (standaard 10000 -> 1000).
+#  3. Production mode eist minimaal 1 GB geheugen per core: --smp=4 --memory=4G per node.
+#  4. crash_loop_limit (standaard 5) verhoogd: elke SIGKILL in de chaos-tests telt als crash. Na 5
+#     kills weigerde een broker te starten, waardoor latere runs met maar 1-2 brokers draaiden.
+#
+# Starten:  python orchestrator/run_experiments.py up --engine redpanda
+#           (of: docker compose -f docker-compose.redpanda.yml up -d)
+# Stoppen:  python orchestrator/run_experiments.py down --engine redpanda
+name: streaming-lab-redpanda
+
+x-redpanda-common: &rp-common
+  image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+  restart: "no"
+  networks: [streamnet]
+  entrypoint: ["/bin/bash", "-c"]
+
+services:
+  rp1:
+    <<: *rp-common
+    container_name: rp1
+    hostname: rp1
+    cpuset: "0-3"
+    ports: ["29092:29092"]
+    command:
+      - >-
+        rpk redpanda mode production > /dev/null &&
+        rpk redpanda config set redpanda.crash_loop_limit 1000 > /dev/null &&
+        exec rpk redpanda start
+        --kafka-addr=internal://0.0.0.0:19092,external://0.0.0.0:29092
+        --advertise-kafka-addr=internal://rp1:19092,external://localhost:29092
+        --rpc-addr=rp1:33145
+        --advertise-rpc-addr=rp1:33145
+        --seeds=rp1:33145,rp2:33145,rp3:33145
+        --smp=4
+        --memory=4G
+        --reserve-memory=0M
+        --max-networking-io-control-blocks=1000
+        --check=false
+        --default-log-level=info
+
+  rp2:
+    <<: *rp-common
+    container_name: rp2
+    hostname: rp2
+    cpuset: "4-7"
+    ports: ["29192:29192"]
+    command:
+      - >-
+        rpk redpanda mode production > /dev/null &&
+        rpk redpanda config set redpanda.crash_loop_limit 1000 > /dev/null &&
+        exec rpk redpanda start
+        --kafka-addr=internal://0.0.0.0:19092,external://0.0.0.0:29192
+        --advertise-kafka-addr=internal://rp2:19092,external://localhost:29192
+        --rpc-addr=rp2:33145
+        --advertise-rpc-addr=rp2:33145
+        --seeds=rp1:33145,rp2:33145,rp3:33145
+        --smp=4
+        --memory=4G
+        --reserve-memory=0M
+        --max-networking-io-control-blocks=1000
+        --check=false
+        --default-log-level=info
+
+  rp3:
+    <<: *rp-common
+    container_name: rp3
+    hostname: rp3
+    cpuset: "8-11"
+    ports: ["29292:29292"]
+    command:
+      - >-
+        rpk redpanda mode production > /dev/null &&
+        rpk redpanda config set redpanda.crash_loop_limit 1000 > /dev/null &&
+        exec rpk redpanda start
+        --kafka-addr=internal://0.0.0.0:19092,external://0.0.0.0:29292
+        --advertise-kafka-addr=internal://rp3:19092,external://localhost:29292
+        --rpc-addr=rp3:33145
+        --advertise-rpc-addr=rp3:33145
+        --seeds=rp1:33145,rp2:33145,rp3:33145
+        --smp=4
+        --memory=4G
+        --reserve-memory=0M
+        --max-networking-io-control-blocks=1000
+        --check=false
+        --default-log-level=info
+
+networks:
+  streamnet:
+    name: streamnet

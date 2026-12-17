@@ -1,0 +1,15 @@
+# Meetdata en logs (niet in de repository, alleen code)
+results*/
+*.log
+
+# Documenten
+*.docx
+*.doc
+*.pdf
+*.mkv
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
